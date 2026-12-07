@@ -25,16 +25,89 @@ do
   E.ns.Scan()
   E.ns.Scan()
   expect(E.count("ReplicateItems") == 1, "a second click while scanning does nothing")
-  E.run(60)
-  expect(E.said():find("did not send") and not E.ns.Scanning() and E.ns.CanScan(), "no answer: gives up after a minute and allows a new scan")
+  E.seconds(119)
+  expect(E.ns.ScanWaiting(), "still waiting after 119 s: the server can take 85 s to answer")
+  E.second()
+  expect(E.said():find("did not send") and not E.ns.Scanning() and E.ns.CanScan(), "no answer in 2 minutes: gives up and allows a new scan")
 end
 
 do
   local E = T.boot()
   E.fire("AUCTION_HOUSE_SHOW")
-  E.market({})
+  E.ns.Scan()
+  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- the event comes, but no rows yet
+  E.seconds(10)
+  expect(E.ns.ScanWaiting() and E.store().scanT == nil, "an empty answer is no answer yet: still waiting")
+  E.seconds(110)
+  expect(E.said():find("did not send") and E.store().scanT == nil, "an empty scan is never saved (it would look like everything sold)")
+end
+
+do
+  local E = T.boot()
+  E.fire("AUCTION_HOUSE_SHOW")
+  E.ns.Scan()
+  E.list(1, 10, 30000)
+  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- the first rows...
+  E.seconds(2)
+  E.list(2, 1, 500000)                          -- ...more keep arriving
+  E.seconds(4)
+  expect(E.ns.ScanWaiting(), "waits while the row count still grows")
+  E.seconds(2)
+  E.run(0)
+  expect(E.store().scanT and E.store().items[1] and E.store().items[2] and E.store().scanN == 2, "reads once the rows hold still, all of them")
+end
+
+do
+  local E = T.boot()
+  E.fire("AUCTION_HOUSE_SHOW")
+  E.list(nil, 1, 100)
+  E.list(nil, 1, 100)                           -- rows without auctions in them
   E.scan()
-  expect(E.said():find("empty") and E.store().scanT == nil, "an empty scan is not saved (it would look like everything sold)")
+  expect(E.said():find("without any auctions") and E.store().scanT == nil and E.ns.CanScan(), "rows with no auctions are not saved: " .. E.said())
+end
+
+do
+  local E = T.boot()
+  E.fire("AUCTION_HOUSE_SHOW")
+  E.market({ { 1, 10, 30000 }, { 2, 1, 500000 } })   -- another addon's scan, still in the client
+  E.ns.Scan()                                         -- the server stays silent: account limit
+  E.seconds(120)
+  E.run(0)
+  expect(E.store().scanT and E.store().items[1] and E.said():find("Scanned 2 auctions"), "no answer, but a scan is in the client: it is read")
+  E.now = E.now + 900
+  E.ns.Scan()
+  E.seconds(120)
+  expect(E.said():find("did not send"), "the same scan is not read twice: " .. E.said())
+end
+
+-- A full scan made by another addon (Auctionator) -----------------------------------------------
+
+do
+  local E = T.boot()
+  E.fire("AUCTION_HOUSE_SHOW")
+  E.list(1, 10, 30000)
+  E.fire("REPLICATE_ITEM_LIST_UPDATE")
+  E.seconds(2)
+  E.list(2, 1, 500000)
+  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- rows still arriving
+  E.seconds(4)
+  expect(E.store().scanT == nil, "waits until the other addon's rows hold still")
+  E.seconds(2)
+  E.run(0)
+  expect(E.store().scanT and E.store().items[1] and E.store().items[2], "then reads the other addon's scan")
+  expect(E.ns.ScanWait() == 900 and not E.ns.CanScan(), "and knows the account's 15 minute limit is used up")
+  local printed = #E.printed
+  for _ = 1, 50 do E.fire("REPLICATE_ITEM_LIST_UPDATE") end   -- item data loading after reading
+  E.seconds(10)
+  expect(#E.printed == printed and #E.timers == 0, "the same scan is not read again, and nothing keeps polling")
+end
+
+do
+  local E = T.boot()
+  E.market({ { 1, 10, 30000 } })
+  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- auction house closed
+  E.seconds(10)
+  expect(E.store().scanT == nil, "nothing is read while the auction house is closed")
 end
 
 do
@@ -46,7 +119,7 @@ do
   E.list(3, 1, 50000)                           -- a sword
   E.list(999, 1, 50000)                         -- an item the game does not know
   E.ns.Scan()
-  E.fire("REPLICATE_ITEM_LIST_UPDATE")
+  E.answer()
   local p = E.ns.Scanning()
   expect(p and p > 0 and p < 1, "a big scan is split over several frames, got " .. tostring(p))
   E.run(0)
@@ -64,14 +137,15 @@ do
   E.fire("AUCTION_HOUSE_SHOW")
   for i = 1, 5000 do E.list(1, 1, 30000) end
   E.ns.Scan()
-  E.fire("REPLICATE_ITEM_LIST_UPDATE")
+  E.answer()
   E.fire("AUCTION_HOUSE_CLOSED")
   E.run(0)
   expect(E.said():find("Scan stopped") and E.store().scanT == nil, "closing the auction house mid-scan saves nothing")
   E.fire("AUCTION_HOUSE_SHOW")
   expect(E.ns.CanScan(), "a stopped scan does not start the 15 minute wait")
+  E.list(1, 1, 30000)                           -- a new scan has a different row count
   E.scan()
-  expect(E.store().items[1].q == 5000, "the next scan works")
+  expect(E.store().items[1].q == 5001, "the next scan works")
 end
 
 do
@@ -80,7 +154,7 @@ do
   E.fire("AUCTION_HOUSE_SHOW")
   for id = 1000, 3999 do E.list(id, 1, 5000) end
   E.ns.Scan()
-  E.fire("REPLICATE_ITEM_LIST_UPDATE")
+  E.answer()
   expect(E.ns.Scanning() >= 0.8, "all auctions read, prices still being worked out: " .. E.ns.Scanning())
   E.fire("AUCTION_HOUSE_CLOSED")
   E.run(0)
@@ -89,16 +163,21 @@ do
   expect(E.store().scanT and n == 3000, "closing the auction house after reading still saves the scan, got " .. n)
 end
 
+-- Deals -------------------------------------------------------------------------------------
+
 do
   local E = T.boot()
   E.fire("AUCTION_HOUSE_SHOW")
-  E.ns.Scan()
-  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- empty
-  E.fire("REPLICATE_ITEM_LIST_UPDATE")          -- the game sends this again when item data loads
-  expect(E.store().scanT == nil, "a repeated update event does nothing")
+  E.market({ { 1, 20, 30000 }, { 1, 200, 31000 } })
+  E.scan()
+  expect(#E.ns.deals == 0 and E.ns.Learning() and E.said():find("from your next scan"), "first scan: prices, but no sales seen yet")
+  E.now = E.now + 900
+  E.market({ { 1, 10, 10000 }, { 1, 150, 31000 } })  -- 70 cloth sold, a cheap 10 listed
+  E.scan()
+  local d = E.ns.deals[1]
+  expect(not E.ns.Learning() and d and d.id == 1 and d.units == 10 and E.said():find("1 deals found"),
+    "second scan on the same day already finds deals: " .. E.said())
 end
-
--- Deals -------------------------------------------------------------------------------------
 
 do
   local E, by = ready()
@@ -129,14 +208,22 @@ end
 
 -- Buying a commodity ------------------------------------------------------------------------------
 
+-- The commodity search answers with what is listed now (cheapest first).
+local function quote(E, rows)
+  E.ah.search = rows or { { unitPrice = 10000, quantity = 10 }, { unitPrice = 30000, quantity = 10 }, { unitPrice = 31000, quantity = 150 } }
+  E.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+end
+
 do
   local E, by = ready()
   local ns, DB = E.ns, E.DB
   ns.Buy(by[1], true)
+  expect(E.call("Search") and E.call("Search")[2] == 1 and E.count("Start") == 0, "searches the commodity before asking to buy it")
+  quote(E)
   local c = E.call("Start")
-  expect(c and c[2] == 1 and c[3] == 10, "starts the commodity purchase for 10 cloth")
+  expect(c and c[2] == 1 and c[3] == 10, "then starts the commodity purchase for 10 cloth")
   ns.Buy(by[2], false)
-  expect(E.count("Start") == 1 and E.count("Search") == 0, "one purchase at a time")
+  expect(E.count("Start") == 1 and E.count("Search") == 1, "one purchase at a time")
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   expect(CoinhoundConfirm.accept:IsShown() and ns.job.step == "confirm", "fair price: Confirm is offered")
   CoinhoundConfirm.accept:Click()
@@ -161,6 +248,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   E.ns.Cancel()
   expect(E.call("CancelPurchase") and not E.ns.job and #E.DB.queue == 0, "cancel at the price check buys nothing")
@@ -169,6 +257,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 40000, 400000)
   expect(E.ns.job.step == "high" and not CoinhoundConfirm.accept:IsShown(), "the price went up: no Confirm")
   expect(CoinhoundConfirm.text:GetText():find("not make a profit"), "says why")
@@ -181,6 +270,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UNAVAILABLE")
   expect(not E.ns.job and E.said():find("Not enough left"), "nothing left at that price")
 end
@@ -188,6 +278,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   CoinhoundConfirm.accept:Click()
   E.fire("COMMODITY_PURCHASE_FAILED")
@@ -197,6 +288,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   CoinhoundConfirm.accept:Click()
   E.run(30)
@@ -207,12 +299,41 @@ do
   local E, by = ready()
   E.ns.Buy(by[1], true)
   E.run(30)
+  expect(not E.ns.job and E.said():find("Nothing was bought") and E.call("CancelPurchase"), "no search answer: cancels cleanly")
+end
+
+do
+  local E, by = ready()
+  E.ns.Buy(by[1], true)
+  quote(E)
+  E.run(30)
   expect(not E.ns.job and E.said():find("Nothing was bought") and E.call("CancelPurchase"), "no price answer: cancels cleanly")
 end
 
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E, { { unitPrice = 9000, quantity = 1, containsOwnerItem = true }, { unitPrice = 10000, quantity = 4 }, { unitPrice = 30000, quantity = 10 } })
+  local c = E.call("Start")
+  expect(c and c[3] == 4, "only 4 left at the deal's price, none of them mine: buys 4")
+  E.fire("COMMODITY_PRICE_UPDATED", 10000, 40000)
+  CoinhoundConfirm.accept:Click()
+  expect(E.call("Confirm")[3] == 4, "confirms the same 4")
+  E.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  expect(E.DB.queue[1].n == 4 and E.DB.queue[1].cost == 40000, "4 wait on the Flips list")
+end
+
+do
+  local E, by = ready()
+  E.ns.Buy(by[1], true)
+  quote(E, { { unitPrice = 30000, quantity = 10 } })
+  expect(not E.ns.job and E.count("Start") == 0 and E.said():find("Somebody was faster"), "the cheap ones are gone: buys nothing")
+end
+
+do
+  local E, by = ready()
+  E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   CoinhoundConfirm.accept:Click()
   E.fire("AUCTION_HOUSE_CLOSED")
@@ -222,6 +343,7 @@ end
 do
   local E, by = ready()
   E.ns.Buy(by[1], true)
+  quote(E)
   E.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
   E.gold = 50000
   CoinhoundConfirm.accept:Click()

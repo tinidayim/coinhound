@@ -21,6 +21,6 @@
 
 ## Good to know
 
-- Prices and sales are learned from your own scans. Deals appear once Coinhound has seen the auction house on two different days.
+- Prices and sales are learned from your own scans. Deals appear from your second scan on, once Coinhound has seen what sold.
 - Blizzard allows one purchase or listing per mouse click, and bought items arrive in your mailbox. Coinhound never buys or lists on its own.
 - Commands: `/coinhound`, `/coinhound minprofit 5`, `/coinhound margin 30`, `/coinhound days 1`.

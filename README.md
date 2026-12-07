@@ -16,7 +16,7 @@ An auction house flipping addon for World of Warcraft: Forever. Coinhound scans 
 
 ## How a deal is chosen
 
-- **Usual price:** each scan takes the average price of the cheapest 15% of an item's units. The usual price is the median of those daily prices over the last 7 days. It needs two different days, so one odd scan cannot fool it.
+- **Usual price:** each scan takes the average price of the cheapest 15% of an item's units. The usual price is the median of those daily prices over the last 7 days. On the first day it is that day's price.
 - **Sales:** listings that were cheap at the last scan and are gone now were most likely bought. Pricier listings that vanish were probably cancelled, so they do not count, and neither do your own purchases. The sales numbers are estimates from your own scans. More scans give better numbers.
 - **Buy:** Coinhound buys the cheapest listings and plans to list just under the next seller who is left, never above the usual price. Every unit must make at least 20% on what you pay, the deal must make at least 1 gold, and it never buys more than sold in 2 days or more than the gold you allow it to spend.
 - **Before you pay:** commodities show the real total from the auction house before you confirm. If the price went up and no longer makes a profit, there is no Confirm button. Single auctions are looked up again, and only the ones still cheap enough are offered.

@@ -78,7 +78,8 @@ end
 -- Deals ------------------------------------------------------------------------
 
 function ns.Fresh() return store and store.scanT and time() - store.scanT < FRESH end
-function ns.Learning() return not store or not store.first or ns.Day(store.first) == ns.Day(time()) end
+-- Deals need sales, and sales show only between two scans: after the first scan there are none yet.
+function ns.Learning() return not store or not store.first or store.first == store.scanT end
 function ns.Spendable() return math.max(0, GetMoney() - (DB and DB.cfg.reserve or 0)) end
 
 function ns.UpdateDeals()
@@ -126,21 +127,51 @@ function ns.CanScan() return ns.ahOpen and not scan and not ns.job and ns.ScanWa
 
 local clock = debugprofilestop or function() return os.clock() * 1000 end
 
+-- What the server does (AHPro's log on WoW Forever): it answers a scan after 15 to 85 seconds,
+-- and rows keep arriving after the first REPLICATE_ITEM_LIST_UPDATE (135,168 at the event,
+-- 332,106 half a minute later). So the rows are read once their count holds still.
+local WAIT_SCAN = 120  -- seconds to wait for the server's answer
+local STABLE = 5       -- seconds the row count must hold still before reading
+
 local step
+-- Reads the scan the client holds: the answer to ours, or one another addon (Auctionator) made.
+local function read(mine)
+  mine.n = C_AuctionHouse.GetNumReplicateItems() or 0
+  step(mine)
+end
+local function unread(n) return n > 0 and n ~= store.scanN end  -- scanN: rows of the scan read last
+
+local function giveUp(msg)
+  scan = nil
+  say(msg)
+  refresh()
+end
+
+-- Once a second until the server's rows are all there.
+local function poll(mine, last, same, secs)
+  if scan ~= mine or mine.n then return end
+  local n = C_AuctionHouse.GetNumReplicateItems() or 0
+  same = (n > 0 and n == last) and same + 1 or 0
+  if mine.answered and same >= STABLE then read(mine) return end
+  if secs >= WAIT_SCAN then
+    -- The 15 minute limit is per account: after another addon's scan the server stays
+    -- silent, but that scan is still in the client.
+    if unread(n) then read(mine)
+    else giveUp("The auction house did not send the scan. Another addon may have scanned in the last 15 minutes. Try again later.") end
+    return
+  end
+  C_Timer.After(1, function() poll(mine, n, same, secs + 1) end)
+end
+
 function ns.Scan()
   if not ns.CanScan() then return end
   local mine = { seen = {}, i = 0, started = time() }
   scan = mine
   C_AuctionHouse.ReplicateItems()
-  C_Timer.After(60, function()
-    if scan == mine and not mine.n then
-      scan = nil
-      say("The auction house did not send the scan. Another addon may have scanned in the last 15 minutes. Try again later.")
-      refresh()
-    end
-  end)
+  poll(mine, -1, 0, 0)
   refresh()
 end
+function ns.ScanWaiting() return scan ~= nil and not scan.n end
 
 local function done(mine)
   scan = nil
@@ -151,7 +182,7 @@ local function done(mine)
   ns.UpdateDeals()
   sound("AUCTION_WINDOW_OPEN")
   if ns.Learning() then
-    say(("Scanned %d auctions. Prices are being learned: deals show up after a scan on another day."):format(n))
+    say(("Scanned %d auctions. Prices are being learned: deals show up from your next scan, once Coinhound has seen what sold."):format(n))
   else
     say(("Scanned %d auctions. %d deals found."):format(n, #ns.deals))
   end
@@ -178,7 +209,15 @@ step = function(mine)
       if i % 250 == 0 and clock() > stop then break end
     end
     mine.i = i
-    if i >= n then mine.job = ns.IngestJob(store.items, seen, mine.started) end
+    if i >= n then
+      -- Rows without auctions in them: the server's answer while its limit still runs.
+      -- Saving it would look like everything sold.
+      if next(seen) == nil then
+        giveUp("The server sent the scan without any auctions in it. Its 15 minute limit may still be running. Try again later.")
+        return
+      end
+      mine.job = ns.IngestJob(store.items, seen, mine.started)
+    end
   end
   if mine.job then
     local finished = false
@@ -256,15 +295,27 @@ function ns.Buy(deal, list)
   if deal.cost > ns.Spendable() then say("Not enough gold for this deal any more.") ns.UpdateDeals() return end
   local job = { kind = "buy", id = deal.id, key = key, deal = deal, list = list, commodity = info.isCommodity, got = 0, paid = 0 }
   ns.job = job
-  if job.commodity then
-    job.step = "price"
-    popup(job, "Asking the auction house for the price...")
-    C_AuctionHouse.StartCommoditiesPurchase(deal.id, deal.units)
-  else
-    job.step = "search"
-    popup(job, "Looking up the auctions...")
-    C_AuctionHouse.SendSearchQuery(key, SORT, true)
+  -- Commodities too: the server only quotes a purchase for an item searched just before
+  -- (as Auctionator and the game's own window do).
+  job.step = "search"
+  popup(job, job.commodity and "Asking the auction house for the price..." or "Looking up the auctions...")
+  C_AuctionHouse.SendSearchQuery(key, SORT, not job.commodity)
+  watch(job, "The auction house did not answer. Nothing was bought.")
+end
+
+-- The commodity search answered: buy what is still there at the deal's price.
+local function quoteCommodity(job)
+  local units, want = 0, job.deal.units
+  for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(job.id) or 0 do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(job.id, i)
+    if not r or r.unitPrice > job.deal.maxUnit then break end
+    if not r.containsOwnerItem then units = units + r.quantity end
+    if units >= want then break end
   end
+  units = math.min(units, want)
+  if units < 1 then fail(job, "Those auctions are gone. Somebody was faster.") return end
+  job.units, job.step = units, "price"
+  C_AuctionHouse.StartCommoditiesPurchase(job.id, units)
   watch(job, "The auction house did not answer. Nothing was bought.")
 end
 
@@ -323,7 +374,7 @@ function ns.Accept()
     job.step = "done"
     popup(job, "Buying...")
     watch(job, "No answer from the auction house. Check your mailbox before buying again.")
-    C_AuctionHouse.ConfirmCommoditiesPurchase(job.id, job.deal.units)
+    C_AuctionHouse.ConfirmCommoditiesPurchase(job.id, job.units)
   elseif job.kind == "buy" and not job.commodity and job.step == "pick" then
     local a = job.auctions[job.next]
     job.step = "bidding"
@@ -455,35 +506,51 @@ function ev.AUCTION_HOUSE_CLOSED()
   if ns.OnAuctionHouse then ns.OnAuctionHouse(false) end
 end
 
+-- A full scan another addon (Auctionator) asked for: read it once its rows hold still.
+-- The game also sends the event for every row whose item data loads, for minutes after
+-- a scan is read; those find the same row count as the scan read last and stop.
+local watching
+local function watchOther(last, same, secs)
+  local n = C_AuctionHouse.GetNumReplicateItems() or 0
+  if n == 0 or not ns.ahOpen or scan or secs > WAIT_SCAN then watching = nil return end
+  same = n == last and same + 1 or 0
+  if same < STABLE then C_Timer.After(1, function() watchOther(n, same, secs + 1) end) return end
+  watching = nil
+  if ns.job or not unread(n) then return end
+  local mine = { seen = {}, i = 0, started = time() }
+  scan = mine
+  DB.nextScan = mine.started + SCAN_EVERY  -- that scan used up the account's 15 minutes
+  say("Found a full scan from another addon. Reading it...")
+  read(mine)
+end
+
 function ev.REPLICATE_ITEM_LIST_UPDATE()
   local mine = scan
-  if mine and not mine.n then
-    mine.n = C_AuctionHouse.GetNumReplicateItems() or 0
-    if mine.n == 0 then
-      scan = nil
-      say("The scan came back empty. Try again in a few minutes.")
-      refresh()
-      return
-    end
-    step(mine)
+  if mine then
+    if not mine.n then mine.answered = true end  -- the server answered; poll reads once the rows are in
+    return
+  end
+  if not watching and ns.ahOpen then
+    watching = true
+    watchOther(-1, 0, 0)
   end
 end
 
 function ev.COMMODITY_PRICE_UPDATED(unit, total)
   local job = ns.job
   if not job or job.kind ~= "buy" or not job.commodity or (job.step ~= "price" and job.step ~= "confirm" and job.step ~= "high") then return end
-  local d = job.deal
-  local profit = math.floor(d.units * d.sell * (1 - ns.CUT) - total)
+  local d, units = job.deal, job.units
+  local profit = math.floor(units * d.sell * (1 - ns.CUT) - total)
   local name = ns.ItemInfo(job.id)
   job.paid = total
   if profit > 0 and total <= ns.Spendable() then
     job.step = "confirm"
     popup(job, ("Buy %d x %s for %s (%s each).\nListed at %s each: |cff1eff00+%s|r profit."):format(
-      d.units, name, ns.Money(total), ns.Money(unit), ns.Money(d.sell), ns.Money(profit)), "Confirm")
+      units, name, ns.Money(total), ns.Money(unit), ns.Money(d.sell), ns.Money(profit)), "Confirm")
   else
     job.step = "high"   -- waiting on the player, not on the auction house
     local why = profit > 0 and "You do not have that much gold to spend." or "This would not make a profit any more."
-    popup(job, ("The price is now %s for %d (%s each).\n%s"):format(ns.Money(total), d.units, ns.Money(unit), why))
+    popup(job, ("The price is now %s for %d (%s each).\n%s"):format(ns.Money(total), units, ns.Money(unit), why))
   end
 end
 
@@ -497,7 +564,7 @@ end
 function ev.COMMODITY_PURCHASE_SUCCEEDED()
   local job = ns.job
   if job and job.kind == "buy" and job.commodity and job.step == "done" then
-    job.got = job.deal.units
+    job.got = job.units
     finish(job)
   end
 end
@@ -563,7 +630,8 @@ end
 
 function ev.COMMODITY_SEARCH_RESULTS_UPDATED(itemID)
   local job = ns.job
-  if not job or job.kind ~= "post" or not job.commodity or job.step ~= "search" or itemID ~= job.id then return end
+  if not job or not job.commodity or job.step ~= "search" or itemID ~= job.id then return end
+  if job.kind == "buy" then quoteCommodity(job) return end
   local rival
   for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)

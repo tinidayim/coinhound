@@ -31,8 +31,10 @@ local function timedScan()
   local frames, worst, last = 0, 0, 0
   local t0 = os.clock()
   ns.Scan()
-  local s = os.clock()
   E.fire("REPLICATE_ITEM_LIST_UPDATE")
+  E.seconds(4)        -- the rows hold still...
+  local s = os.clock()
+  E.second()          -- ...and reading starts with its first slice
   worst = (os.clock() - s) * 1000
   frames = 1
   while #E.timers > 0 do

@@ -179,9 +179,21 @@ function T.boot(opts)
   function E.count(name) local n = 0 for _, c in ipairs(ah.calls) do if c[1] == name then n = n + 1 end end return n end
   function E.list(id, count, unit, owner) ah.listings[#ah.listings + 1] = { id = id, count = count, buyout = count * unit, owner = owner } end
   function E.market(listings) ah.listings = {}; for _, l in ipairs(listings) do E.list(l[1], l[2], l[3], l[4]) end end
+  -- One second passes: the 1 second timers queued so far run (the ones they queue wait).
+  function E.second()
+    local due = {}
+    for i = #E.timers, 1, -1 do if E.timers[i].d == 1 then table.insert(due, 1, table.remove(E.timers, i)) end end
+    for _, t in ipairs(due) do t.fn() end
+  end
+  function E.seconds(n) for _ = 1, n do E.second() end end
+  -- The server answers: the event, then the row count holds still long enough to read.
+  function E.answer()
+    E.fire("REPLICATE_ITEM_LIST_UPDATE")
+    E.seconds(6)
+  end
   function E.scan()
     E.ns.Scan()
-    E.fire("REPLICATE_ITEM_LIST_UPDATE")
+    E.answer()
     E.run(0)
   end
   -- Frames the UI made, found by a field they carry.

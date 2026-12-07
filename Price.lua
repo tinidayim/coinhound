@@ -72,13 +72,13 @@ local function estimate(it, prices, now)
 end
 
 -- The usual price: the median of the daily prices of the last 7 days.
--- Needs two different days, so one odd scan cannot fool it.
+-- From the first day on: until a second day is seen, it is that day's price.
 function ns.Market(it, now)
   local today, vals, n = ns.Day(now), {}, 0
   for day, d in pairs(it.d) do
     if d.n > 0 and day > today - 7 then n = n + 1; vals[n] = d.m end
   end
-  if n < 2 then return nil end
+  if n == 0 then return nil end
   table.sort(vals)
   local mid = floor((n + 1) / 2)
   return n % 2 == 1 and vals[mid] or floor((vals[mid] + vals[mid + 1]) / 2)

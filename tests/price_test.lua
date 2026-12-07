@@ -19,7 +19,7 @@ do
   ns.Ingest(items, { [1] = { [10000] = 20, [12000] = 30, [20000] = 50 } }, t0)
   local it = items[1]
   expect(it.q == 100 and it.m == 10000 and it.f == t0, "first scan stores price, count and first seen")
-  expect(it.mk == nil, "one day is not enough to trust a price")
+  expect(it.mk == 10000 and it.rt == 0, "the first scan already gives a usual price, but no sales yet")
   ns.Ingest(items, { [1] = { [12000] = 25, [20000] = 10, [9000] = 5 } }, t0 + D)
   expect(it.d[20001].s == 25, "only cheap listings that vanished count as sold, got " .. it.d[20001].s)
   expect(it.h[math.floor((t0 + D) / 3600)] == 25, "sales land in the hour of the scan")
@@ -59,9 +59,12 @@ do
   ns.TZ = saved
 end
 
--- usual price: median of daily prices, at least two days
+-- usual price: median of daily prices, from the first day on
 do
-  local it = { d = { [100] = { m = 1000, n = 1, s = 0 }, [101] = { m = 3000, n = 1, s = 0 }, [102] = { m = 99999, n = 1, s = 0 } } }
+  local it = { d = { [100] = { m = 1000, n = 1, s = 0 } } }
+  expect(ns.Market(it, 100 * D) == 1000, "one day is its own usual price")
+  it.d[101] = { m = 3000, n = 1, s = 0 }
+  it.d[102] = { m = 99999, n = 1, s = 0 }
   expect(ns.Market(it, 102 * D) == 3000, "median ignores one crazy day")
   it.d[103] = { m = 2000, n = 1, s = 0 }
   expect(ns.Market(it, 103 * D) == 2500, "even number of days: middle two averaged")

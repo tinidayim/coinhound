@@ -193,11 +193,11 @@ local function fillDeals()
   end
   local text
   if not store or not store.scanT then
-    text = "Open the Auction House and press Scan.\n\nCoinhound learns prices from your own scans. Deals show up once it has seen the auction house on two different days."
+    text = "Open the Auction House and press Scan.\n\nCoinhound learns prices and sales from your own scans. Deals show up from your second scan on."
   elseif not ns.Fresh() then
     text = "Your last scan is " .. ago(store.scanT) .. ". Scan again to see what is cheap right now."
   elseif ns.Learning() then
-    text = "Learning prices. Scan again tomorrow: deals show up once Coinhound has seen two different days, so one odd day cannot fool it."
+    text = "Learning prices. Scan again in 15 minutes: deals show up once Coinhound has seen what sold between two scans."
   else
     text = "No safe deals right now.\nScan again later, or lower your minimum profit in Settings."
   end
@@ -453,7 +453,7 @@ local function header()
   progress:SetShown(p ~= nil and p ~= false)
   status:SetShown(not p)
   if p then
-    scanBtn:SetText("Scanning...")
+    scanBtn:SetText(ns.ScanWaiting() and "Waiting for the server..." or ("Scanning... %d%%"):format(math.floor(p * 100)))
     scanBtn:Disable()
     progress:SetValue(p)
     return
