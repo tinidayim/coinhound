@@ -1,11 +1,11 @@
--- The window: classic WoW frame, Deals and Flips tabs, a sales chart, and the
--- confirm window that every purchase and listing goes through.
+-- The window: classic WoW frame with Deals, Flips and Settings tabs, a sales
+-- chart, and the confirm window that every purchase and listing goes through.
 local _, ns = ...
 
 local ICON = "Interface\\Icons\\INV_Misc_Coin_02"
 local W, H = 660, 600
 local ROW = 46
-local GREEN, GREY, GOLD = "|cff1eff00", "|cff9d9d9d", "|cffffd100"
+local GREEN, GREY, GOLD, RED = "|cff1eff00", "|cff9d9d9d", "|cffffd100", "|cffff4040"
 
 local money = ns.Money
 
@@ -22,14 +22,14 @@ local function ago(t)
   return math.floor(d / 86400) .. " days ago"
 end
 
-local function button(parent, text, w)
+local function button(parent, text, w, h)
   local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  b:SetSize(w, 22)
+  b:SetSize(w, h or 22)
   b:SetText(text)
   return b
 end
 
--- Main window ----------------------------------------------------------------
+-- Main window ----------------------------------------------------------------------
 
 local f = CreateFrame("Frame", "CoinhoundFrame", UIParent, "ButtonFrameTemplate")
 f:SetSize(W, H)
@@ -54,34 +54,34 @@ scanBtn:SetScript("OnClick", function() ns.Scan() end)
 
 local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 status:SetPoint("LEFT", scanBtn, "RIGHT", 10, 0)
-status:SetWidth(230)
+status:SetWidth(180)
 status:SetJustifyH("LEFT")
 
-local minBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
-minBox:SetSize(50, 20)
-minBox:SetPoint("TOPRIGHT", -34, -33)
-minBox:SetAutoFocus(false)
-minBox:SetNumeric(true)
-minBox:SetMaxLetters(6)
-local minLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-minLabel:SetPoint("RIGHT", minBox, "LEFT", -8, 0)
-minLabel:SetText("Min. profit")
-local gLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-gLabel:SetPoint("LEFT", minBox, "RIGHT", 4, 0)
-gLabel:SetText("g")
-local function saveMin(self)
-  local n = tonumber(self:GetText())
-  if n and ns.DB then
-    ns.DB.cfg.minProfit = n * 10000
-    ns.UpdateDeals()
-  end
-  self:ClearFocus()
-end
-minBox:SetScript("OnEnterPressed", saveMin)
-minBox:SetScript("OnEditFocusLost", function(self) self:SetText(math.floor(ns.Cfg().minProfit / 10000)) end)
-minBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+local progress = CreateFrame("StatusBar", nil, f)
+progress:SetSize(170, 12)
+progress:SetPoint("LEFT", scanBtn, "RIGHT", 10, -1)
+progress:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+progress:SetStatusBarColor(1, 0.82, 0)
+progress:SetMinMaxValues(0, 1)
+progress.bg = progress:CreateTexture(nil, "BACKGROUND")
+progress.bg:SetAllPoints()
+progress.bg:SetColorTexture(0, 0, 0, 0.5)
+progress:Hide()
 
--- A scrolling list with a pool of rows -----------------------------------------
+-- Sort buttons: profit, margin or how fast it sells.
+local sorts = {}
+local sortLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+sortLabel:SetText("Sort:")
+for i, s in ipairs({ { "profit", "Profit" }, { "roi", "Margin" }, { "speed", "Speed" } }) do
+  local b = button(f, s[2], 62, 20)
+  b.key = s[1]
+  if i == 1 then b:SetPoint("TOPRIGHT", -12 - 2 * 64, -33) else b:SetPoint("LEFT", sorts[i - 1], "RIGHT", 2, 0) end
+  b:SetScript("OnClick", function(self) ns.SetCfg("sort", self.key) end)
+  sorts[i] = b
+end
+sortLabel:SetPoint("RIGHT", sorts[1], "LEFT", -6, 0)
+
+-- A scrolling list with a pool of rows --------------------------------------------------
 
 local function newList(height)
   local sf = CreateFrame("ScrollFrame", nil, inset, "UIPanelScrollFrameTemplate")
@@ -102,6 +102,7 @@ local function baseRow(list, i)
   local r = CreateFrame("Button", nil, list.child)
   r:SetSize(W - 60, ROW)
   r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   r.icon = r:CreateTexture(nil, "ARTWORK")
   r.icon:SetSize(34, 34)
   r.icon:SetPoint("LEFT", 6, 0)
@@ -135,6 +136,7 @@ local function baseRow(list, i)
     if not self.id then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetItemByID(self.id)
+    if self.hint then GameTooltip:AddLine(self.hint, 0.6, 0.6, 0.6) end
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", GameTooltip_Hide)
@@ -148,7 +150,7 @@ local function show(list, n, emptyText)
   list.empty:SetText(n == 0 and emptyText or "")
 end
 
--- Deals tab --------------------------------------------------------------------
+-- Deals tab ---------------------------------------------------------------------------------
 
 local deals = newList(H - 60 - 200 - 24)
 local selected
@@ -162,7 +164,12 @@ local function dealRow(i)
     r.buy:SetPoint("RIGHT", r.list, "LEFT", -4, 0)
     r.buy:SetScript("OnClick", function(self) ns.Buy(self:GetParent().deal, false) end)
     r.list:SetScript("OnClick", function(self) ns.Buy(self:GetParent().deal, true) end)
-    r:SetScript("OnClick", function(self) selected = self.id; ns.Refresh() end)
+    r:SetScript("OnClick", function(self, mouse)
+      if mouse == "RightButton" then ns.Ignore(self.id) return end
+      selected = self.id
+      ns.Refresh()
+    end)
+    r.hint = "Click: sales chart  ·  Right-click: ignore this item"
   end
   return r
 end
@@ -192,12 +199,12 @@ local function fillDeals()
   elseif ns.Learning() then
     text = "Learning prices. Scan again tomorrow: deals show up once Coinhound has seen two different days, so one odd day cannot fool it."
   else
-    text = "No safe deals right now.\nScan again later, or lower your minimum profit."
+    text = "No safe deals right now.\nScan again later, or lower your minimum profit in Settings."
   end
   show(deals, #list, text)
 end
 
--- Sales chart ------------------------------------------------------------------
+-- Sales chart ----------------------------------------------------------------------------------
 
 local chart = CreateFrame("Frame", nil, inset, "BackdropTemplate")
 chart:SetPoint("BOTTOMLEFT", 6, 6)
@@ -228,10 +235,10 @@ chart.dayBtn:SetPoint("RIGHT", chart.weekBtn, "LEFT", -2, 0)
 chart.dayBtn:SetScript("OnClick", function() chart.week = false; ns.Refresh() end)
 chart.weekBtn:SetScript("OnClick", function() chart.week = true; ns.Refresh() end)
 
-local AREA_W, AREA_H, AREA_Y = W - 70, 110, 24
+local AREA_W, AREA_H = W - 70, 110
 chart.area = CreateFrame("Frame", nil, chart)
 chart.area:SetSize(AREA_W, AREA_H)
-chart.area:SetPoint("BOTTOMLEFT", 22, AREA_Y + 14)
+chart.area:SetPoint("BOTTOMLEFT", 22, 38)
 chart.base = chart.area:CreateTexture(nil, "ARTWORK")
 chart.base:SetColorTexture(1, 0.82, 0, 0.4)
 chart.base:SetHeight(1)
@@ -298,42 +305,49 @@ local function fillChart()
     b.fill:SetHeight(math.max(1, most > 0 and p.n / most * AREA_H or 1))
     b.fill:SetAlpha(p.n > 0 and 1 or 0.25)
     b.n, b.m = p.n, p.m
-    b.when = chart.week and date("%A %d %B", p.t) or date("%H:00 - %H:59", p.t)
-    local show = chart.week or (i % 4 == 0)
-    b.label:SetText(show and (chart.week and date("%a", p.t) or date("%H:00", p.t)) or "")
+    b.when = chart.week and date("%A %d %B", p.t) or (date("%H:%M", p.t) .. " - " .. date("%H:%M", p.t + 3599))
+    local labelled = chart.week or (i % 4 == 0)
+    b.label:SetText(labelled and (chart.week and date("%a", p.t) or date("%H:%M", p.t)) or "")
     b:Show()
   end
   for i = #data + 1, #chart.bars do chart.bars[i]:Hide() end
   chart.top:SetText(most > 0 and tostring(most) or "")
   chart.none:SetText(total == 0 and "No sales seen in this time yet. Sales show up between two scans." or "")
-  local price = ns.Market(it, now) or it.m
+  local price = it.mk or it.m
   chart.foot:SetText(("Usual price %s  ·  ~%d sold a day  ·  %d listed now  ·  %s"):format(
-    price and price > 0 and money(price) or "?", math.floor(ns.Rate(it, now) + 0.5), it.q or 0,
+    price and price > 0 and money(price) or "?", math.floor((it.rt or 0) + 0.5), it.q or 0,
     GREY .. "estimated from your scans|r"))
 end
 
-function ns.ShowChart(id)
-  selected = id
-  f.tab = 1
-  PanelTemplates_SetTab(f, 1)
-  f:Show()
-  ns.Refresh()
-end
+-- Flips tab -------------------------------------------------------------------------------------
 
--- Flips tab ----------------------------------------------------------------------
-
-local flips = newList(H - 60 - 12 - 40)
+local flips = newList(H - 60 - 24 - 44)
 flips.sf:Hide()
 local collect = button(inset, "Take flips from the mailbox", 220)
-collect:SetPoint("BOTTOM", 0, 10)
+collect:SetPoint("BOTTOMRIGHT", -10, 10)
 collect:SetScript("OnClick", function() ns.CollectMail() end)
 collect:Hide()
+local week = inset:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+week:SetPoint("BOTTOMLEFT", 12, 16)
+week:SetWidth(W - 280)
+week:SetJustifyH("LEFT")
 
 local function flipRow(i)
   local r = flips.rows[i] or baseRow(flips, i)
   if not r.post then
+    r.forget = CreateFrame("Button", nil, r, "UIPanelCloseButton")
+    r.forget:SetSize(24, 24)
+    r.forget:SetPoint("RIGHT", -2, 0)
+    r.forget:SetScript("OnClick", function(self) ns.Forget(self:GetParent().entry) end)
+    r.forget:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine("Remove from this list")
+      GameTooltip:AddLine("The items stay in your bags or mailbox.", 0.6, 0.6, 0.6)
+      GameTooltip:Show()
+    end)
+    r.forget:SetScript("OnLeave", GameTooltip_Hide)
     r.post = button(r, "List", 96)
-    r.post:SetPoint("RIGHT", -4, 0)
+    r.post:SetPoint("RIGHT", r.forget, "LEFT", -2, 0)
     r.post:SetScript("OnClick", function(self) ns.Post(self:GetParent().entry) end)
   end
   return r
@@ -356,18 +370,92 @@ local function fillFlips()
     r:Show()
   end
   show(flips, #q, "Nothing to list. Use Buy & List on a deal, then take it out of your mailbox.")
-  collect:SetShown(f.tab == 2 and #q > 0 and MailFrame and MailFrame:IsShown() and not ns.Collecting())
+  local spent, listed, profit = ns.Week()
+  week:SetText(("Last 7 days: bought for %s  ·  listed for %s\nProfit when it all sells: %s%s|r"):format(
+    money(spent), money(listed), profit >= 0 and GREEN or RED, money(profit)))
+  collect:SetShown(#q > 0 and MailFrame and MailFrame:IsShown() and not ns.Collecting())
 end
 
--- Tabs and refresh --------------------------------------------------------------------
+-- Settings tab ------------------------------------------------------------------------------------
+
+local settings = CreateFrame("Frame", nil, inset)
+settings:SetAllPoints()
+settings:Hide()
+
+local FIELDS = {
+  { key = "minProfit", label = "Minimum profit per deal", unit = "gold", get = function(v) return v / 10000 end, set = function(n) return math.floor(n * 10000) end, low = 0 },
+  { key = "margin", label = "Minimum margin on what you pay", unit = "%", get = function(v) return v * 100 end, set = function(n) return n / 100 end, low = 0 },
+  { key = "days", label = "Buy at most what sells in", unit = "days", get = function(v) return v end, set = function(n) return n end, low = 0.5 },
+  { key = "reserve", label = "Always keep this much gold", unit = "gold", get = function(v) return v / 10000 end, set = function(n) return math.floor(n * 10000) end, low = 0 },
+}
+
+local function shortNumber(v)
+  if v == math.floor(v) then return tostring(math.floor(v)) end
+  return ("%.1f"):format(v)
+end
+
+for i, fd in ipairs(FIELDS) do
+  local label = settings:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  label:SetPoint("TOPLEFT", 24, -24 - (i - 1) * 40)
+  label:SetText(fd.label)
+  local box = CreateFrame("EditBox", nil, settings, "InputBoxTemplate")
+  box:SetSize(70, 20)
+  box:SetPoint("TOPLEFT", 300, -20 - (i - 1) * 40)
+  box:SetAutoFocus(false)
+  box:SetMaxLetters(8)
+  local unit = settings:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  unit:SetPoint("LEFT", box, "RIGHT", 6, 0)
+  unit:SetText(fd.unit)
+  local function revert(self) self:SetText(shortNumber(fd.get(ns.Cfg()[fd.key]))) end
+  box:SetScript("OnEnterPressed", function(self)
+    local n = tonumber(self:GetText())
+    if n and n >= fd.low and n < 1e7 then ns.SetCfg(fd.key, fd.set(n)) end
+    revert(self)
+    self:ClearFocus()
+  end)
+  box:SetScript("OnEscapePressed", function(self) revert(self); self:ClearFocus() end)
+  box:SetScript("OnEditFocusLost", revert)
+  fd.box, fd.revert = box, revert
+end
+
+local ignored = settings:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+ignored:SetPoint("TOPLEFT", 24, -24 - #FIELDS * 40 - 10)
+local clear = button(settings, "Clear", 80)
+clear:SetPoint("TOPLEFT", 300, -20 - #FIELDS * 40 - 10)
+clear:SetScript("OnClick", function() ns.ClearIgnore() end)
+
+local help = settings:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+help:SetPoint("TOPLEFT", 24, -24 - #FIELDS * 40 - 60)
+help:SetWidth(W - 90)
+help:SetJustifyH("LEFT")
+help:SetSpacing(4)
+help:SetText(
+  "Press Enter to save a value.\n\n" ..
+  "Prices and sales are learned from your own scans. More scans give better numbers.\n" ..
+  "Every purchase shows the real price before you confirm, and nothing is ever listed below what you paid plus the 5% cut.\n" ..
+  "Right-click a deal to ignore that item.")
+
+local function fillSettings()
+  for _, fd in ipairs(FIELDS) do
+    if not fd.box:HasFocus() then fd.revert(fd.box) end
+  end
+  local n = 0
+  for _ in pairs(ns.DB.ignore) do n = n + 1 end
+  ignored:SetText(("Ignored items: %d"):format(n))
+  clear:SetEnabled(n > 0)
+end
+
+-- Tabs and refresh -----------------------------------------------------------------------------------
 
 local function header()
   local store = ns.Store()
   local p = ns.Scanning()
+  progress:SetShown(p ~= nil and p ~= false)
+  status:SetShown(not p)
   if p then
     scanBtn:SetText("Scanning...")
     scanBtn:Disable()
-    status:SetText(("Reading the auction house... %d%%"):format(math.floor(p * 100)))
+    progress:SetValue(p)
     return
   end
   local wait = ns.ScanWait()
@@ -381,64 +469,83 @@ local function header()
   else
     status:SetText("No scan yet.\nYour gold: " .. money(GetMoney()))
   end
+  local cur = ns.Cfg().sort
+  for _, b in ipairs(sorts) do b:SetEnabled(b.key ~= cur) end
 end
 
 function ns.Refresh()
   if not f:IsShown() or not ns.DB then return end
   header()
-  local onDeals = f.tab == 1
-  deals.sf:SetShown(onDeals)
-  chart:SetShown(onDeals)
-  flips.sf:SetShown(not onDeals)
-  if onDeals then
+  local tab = f.tab
+  deals.sf:SetShown(tab == 1)
+  chart:SetShown(tab == 1)
+  flips.sf:SetShown(tab == 2)
+  week:SetShown(tab == 2)
+  settings:SetShown(tab == 3)
+  for _, b in ipairs(sorts) do b:SetShown(tab == 1) end
+  sortLabel:SetShown(tab == 1)
+  if tab == 1 then
     if not selected and ns.deals[1] then selected = ns.deals[1].id end
     fillDeals()
     fillChart()
     collect:Hide()
-  else
+  elseif tab == 2 then
     fillFlips()
+  else
+    collect:Hide()
+    fillSettings()
   end
-  f.tabs[2]:SetText(#ns.Queue() > 0 and ("Flips (" .. #ns.Queue() .. ")") or "Flips")
+  local q = #ns.Queue()
+  f.tabs[2]:SetText(q > 0 and ("Flips (" .. q .. ")") or "Flips")
   if PanelTemplates_TabResize then PanelTemplates_TabResize(f.tabs[2], 0) end
-  if not minBox:HasFocus() then minBox:SetText(math.floor(ns.Cfg().minProfit / 10000)) end
 end
 
--- Item names arrive a moment after we ask; redraw once when they settle.
+-- Item names and bag changes arrive in bursts; redraw once when they settle.
 local soon
 function ns.SoonRefresh()
-  if soon then return end
+  if soon or not f:IsShown() then return end
   soon = true
   C_Timer.After(0.3, function() soon = nil; ns.Refresh() end)
 end
 
+local function selectTab(i)
+  PanelTemplates_SetTab(f, i)
+  f.tab = i
+end
+
 f.tabs = {}
-for i, label in ipairs({ "Deals", "Flips" }) do
+for i, label in ipairs({ "Deals", "Flips", "Settings" }) do
   local t = CreateFrame("Button", "CoinhoundFrameTab" .. i, f, "PanelTabButtonTemplate")
   t:SetID(i)
   if i == 1 then t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2) else t:SetPoint("LEFT", f.tabs[i - 1], "RIGHT", -14, 0) end
   t:SetText(label)
   if PanelTemplates_TabResize then PanelTemplates_TabResize(t, 0) end
   t:SetScript("OnClick", function()
-    PanelTemplates_SetTab(f, i)
-    f.tab = i
+    selectTab(i)
     PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
     ns.Refresh()
   end)
   f.tabs[i] = t
 end
-PanelTemplates_SetNumTabs(f, 2)
-PanelTemplates_SetTab(f, 1)
-f.tab = 1
+PanelTemplates_SetNumTabs(f, 3)
+selectTab(1)
 
 local tick = 0
 f:SetScript("OnUpdate", function(_, elapsed)
   tick = tick + elapsed
-  if tick >= 1 then tick = 0; header() end
+  if tick >= 1 or (ns.Scanning() and tick >= 0.1) then tick = 0; header() end
 end)
 f:SetScript("OnShow", function() PlaySound(SOUNDKIT.IG_CHARACTER_INFO_OPEN); ns.Refresh() end)
 f:SetScript("OnHide", function() PlaySound(SOUNDKIT.IG_CHARACTER_INFO_CLOSE) end)
 
 function ns.Toggle() f:SetShown(not f:IsShown()) end
+
+function ns.ShowChart(id)
+  selected = id
+  selectTab(1)
+  f:Show()
+  ns.Refresh()
+end
 
 -- Open next to the auction house, close with it.
 function ns.OnAuctionHouse(open)
@@ -454,16 +561,17 @@ end
 
 function ns.OnMail(open)
   if open and #ns.Queue() > 0 then
-    f.tab = 2
-    PanelTemplates_SetTab(f, 2)
+    selectTab(2)
     f:ClearAllPoints()
     if MailFrame then f:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 8, 0) else f:SetPoint("CENTER") end
     f:Show()
+  elseif not open and not ns.ahOpen and f.tab == 2 then
+    f:Hide()
   end
   ns.Refresh()
 end
 
--- Confirm window ---------------------------------------------------------------------------
+-- Confirm window ------------------------------------------------------------------------------------------
 
 local pop = CreateFrame("Frame", "CoinhoundConfirm", UIParent, "BackdropTemplate")
 pop:SetSize(400, 150)

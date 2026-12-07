@@ -9,6 +9,8 @@
 - **Flips:** your bought items wait here. At the mailbox, one button takes them out. At the auction house, one click lists each item just under the cheapest other seller, and never below what you paid.
 - **Sales chart:** how many of an item sold in each hour of the last day, or each day of the last week.
 - **Tooltip:** the usual price and sales per day on every item.
+- **Settings:** minimum profit, minimum margin, days of sales to buy at most, and gold to always keep. Sort deals by profit, margin or speed, and right-click to ignore an item.
+- **Smooth:** the scan is read a slice at a time, so the game never stutters, even on a 300,000 auction house.
 
 ## Safe by design
 

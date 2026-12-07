@@ -11,5 +11,5 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get install -y lua5.4
-      - run: for f in *.lua; do luac5.4 -p "$f"; done
-      - run: lua5.4 tests/smoke.lua
+      - run: for f in *.lua tests/*.lua; do luac5.4 -p "$f"; done
+      - run: lua5.4 tests/run.lua
