@@ -1,0 +1,6 @@
+package-as: Coinhound
+
+ignore:
+  - tests
+  - README.md
+  - CURSEFORGE.md

@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: |cffffd100Coinhound|r
+## Notes: Scans the auction house, finds safe flips, buys and lists them for you, and charts how much each item sells.
+## Author: Coinhound contributors
+## Version: @project-version@
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## SavedVariables: CoinhoundDB
+## AddonCompartmentFunc: Coinhound_Toggle
+## Category: Auction & Economy
+
+Price.lua
+Auction.lua
+UI.lua

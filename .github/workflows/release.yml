@@ -1,0 +1,22 @@
+name: Release
+
+# Push a tag like v0.1.0 to publish: the addon goes to a GitHub release, and
+# to CurseForge when CF_API_KEY is set. Tags with alpha or beta are pre-releases.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

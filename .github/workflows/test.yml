@@ -1,0 +1,15 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get install -y lua5.4
+      - run: for f in *.lua; do luac5.4 -p "$f"; done
+      - run: lua5.4 tests/smoke.lua
