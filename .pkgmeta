@@ -4,3 +4,4 @@ ignore:
   - tests
   - README.md
   - CURSEFORGE.md
+  - CLAUDE.md
