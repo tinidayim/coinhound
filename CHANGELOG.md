@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0
+## v0.1.0-beta.1
 
 - First release for WoW: Forever.
 - Full auction house scan (once every 15 minutes, the game's limit).
